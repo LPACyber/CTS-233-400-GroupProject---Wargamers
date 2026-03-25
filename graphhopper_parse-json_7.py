@@ -3,6 +3,10 @@ import urllib.parse
 
 route_url = "https://graphhopper.com/api/1/route?"
 key = "bdc3d0e8-4670-41b7-be03-6409913655b8" # This is my Graphhopper API key
+climatiq_url = "https://api.climatiq.io/data/v1/estimate"
+climatiq_key = "0QW0RQH9AH0TF9W85HTGTGV4J4"
+climatiq_activity_id = "passenger_vehicle-vehicle_type_car-fuel_source_na-engine_size_na-vehicle_age_na-vehicle_weight_na"
+climatiq_data_version = "^32"
 
 def geocoding (location, key):
 
@@ -34,6 +38,11 @@ def geocoding (location, key):
         else:
             country=""
 
+        if "countrycode" in json_data["hits"][0]:
+            country_code = json_data["hits"][0]["countrycode"].upper()
+        else:
+            country_code=""
+
         if "state" in json_data["hits"][0]:
             state = json_data["hits"][0]["state"]
         else:
@@ -53,9 +62,10 @@ def geocoding (location, key):
         lat="null"
         lng="null"
         new_loc=location
+        country_code=""
         if json_status != 200:
             print("Geocode API status: " + str(json_status) + "\nError message: " + json_data["message"])
-    return json_status,lat,lng,new_loc
+    return json_status,lat,lng,new_loc,country_code
 
 def get_weather(lat, lon):
     headers = {"User-Agent": "Graphhopper-Weather-App"} # REQUIRED NWS HEADER
@@ -71,6 +81,30 @@ def get_weather(lat, lon):
     forecast_data = forecast_resp.json()
 
     return forecast_data["properties"]["periods"][0] # FORECAST
+
+def get_carbon_impact(distance_km, country_code):
+    headers = {"Authorization": "Bearer " + climatiq_key}
+    payload = {
+        "emission_factor": {
+            "activity_id": climatiq_activity_id,
+            "data_version": climatiq_data_version,
+            "region_fallback": True
+        },
+        "parameters": {
+            "distance": round(distance_km, 3),
+            "distance_unit": "km"
+        }
+    }
+
+    if country_code != "":
+        payload["emission_factor"]["region"] = country_code
+
+    carbon_resp = requests.post(climatiq_url, json=payload, headers=headers)
+    carbon_data = carbon_resp.json()
+
+    if carbon_resp.status_code == 200:
+        return "{0:.2f} {1}CO2e".format(carbon_data["co2e"], carbon_data["co2e_unit"])
+    return "Unavailable"
 
 # MAIN LOOP
 while True:
@@ -132,6 +166,11 @@ while True:
         print("Weather at " + dest[3] + ":")
         print(end_weather["shortForecast"], f"{end_weather['temperature']}°{end_weather['temperatureUnit']}")
         print("-------------------------------------------------")
+
+        if vehicle == "car":
+            carbon_impact = get_carbon_impact((paths_data["paths"][0]["distance"])/1000, orig[4])
+            print("Carbon Impact Estimate:", carbon_impact)
+            print("-------------------------------------------------")
 
         # CALC DISTANCE AND DURATION FOR PATH
         miles = (paths_data["paths"][0]["distance"])/1000/1.61
